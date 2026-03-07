@@ -4,7 +4,7 @@ import 'package:dot_app/shared/widgets/login_password_field.dart';
 import 'package:dot_app/shared/widgets/login_button.dart';
 
 class ResetPasswordPage extends StatefulWidget {
-  const ResetPasswordPage({Key? key}) : super(key: key);
+  const ResetPasswordPage({super.key});
 
   @override
   State<ResetPasswordPage> createState() => _ResetPasswordPageState();

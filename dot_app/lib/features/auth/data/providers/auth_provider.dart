@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
 import 'package:dot_app/core/models/user_role.dart';
 import 'package:dot_app/shared/services/api_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthProvider extends ChangeNotifier {
   final ApiService _apiService = ApiService();
@@ -29,10 +31,52 @@ class AuthProvider extends ChangeNotifier {
     _loadStoredAuth();
   }
 
+  /// Simple JWT format check (header.payload.signature)
+  bool _isJwt(String? token) {
+    if (token == null) return false;
+    return token.split('.').length == 3;
+  }
+
   /// Load stored authentication from local storage (if implemented)
   Future<void> _loadStoredAuth() async {
-    // TODO: Implement with shared_preferences or similar
-    // This would restore the user session if token is still valid
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('authToken');
+      if (token != null && token.isNotEmpty) {
+        _authToken = token;
+
+        // Only set header and try to fetch profile when token looks like a JWT
+        if (_isJwt(_authToken)) {
+          _apiService.setAuthToken(_authToken!);
+
+          final profile = await fetchProfile();
+          if (profile != null) {
+            // Map common profile keys to our local fields
+            _userId = (profile['userId'] ?? profile['id'] ?? profile['user_id'] ?? profile['uid'])?.toString();
+            _userName = (profile['userName'] ?? profile['name'] ?? profile['username'])?.toString();
+            _userEmail = (profile['userEmail'] ?? profile['email'])?.toString();
+            final roleString = profile['role'] ?? profile['userRole'] ?? profile['roleName'];
+            if (roleString != null) {
+              _userRole = UserRole.fromString(roleString.toString());
+            }
+            _isAuthenticated = true;
+            debugPrint('✅ Restored session from stored auth token');
+          }
+        } else {
+          debugPrint('⚠️ Stored auth token is not a JWT - skipping profile restore');
+          // Remove non-JWT token to avoid repeated server errors
+          try {
+            await prefs.remove('authToken');
+          } catch (e) {
+            debugPrint('Warning removing invalid stored token: $e');
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error while loading stored auth: $e');
+    } finally {
+      notifyListeners();
+    }
   }
 
   /// Login user with email and password
@@ -79,83 +123,101 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       // ========================================
-      // 🔴 BACKEND API CALL (Commented - No DB Yet)
+      // � BACKEND API LOGIN - attempt real backend login
       // ========================================
-      // Uncomment when backend is ready:
-      // final response = await _apiService.post('/auth/login', data: {
-      //   'email': email,
-      //   'password': password,
-      // });
-      // 
-      // if (response is Map<String, dynamic>) {
-      //   final success = response['success'] ?? false;
-      //   if (success) {
-      //     final data = response['data'] as Map<String, dynamic>;
-      //     final roleString = data['role'] as String?;
-      //     _userRole = UserRole.fromString(roleString);
-      //     _authToken = data['token'] as String?;
-      //     _userId = data['userId'] as String?;
-      //     _userName = data['userName'] as String?;
-      //     _userEmail = data['userEmail'] as String?;
-      //     _isAuthenticated = true;
-      //     if (_authToken != null) {
-      //       _apiService.setAuthToken(_authToken!);
-      //     }
-      //     _isLoading = false;
-      //     notifyListeners();
-      //     return true;
-      //   }
-      // }
-      // ========================================
+      try {
+        final response = await _apiService.post('/api/auth/login', data: {
+          'email': email,
+          'password': password,
+        });
 
-      // ========================================
-      // ✅ MOCK LOGIN (Demo Mode - No Backend)
-      // ========================================
-      // This is a demo implementation that assigns roles based on email domain
-      // Once backend is ready, replace entire block with API call above
-      if (email.isEmpty || password.isEmpty) {
-        _errorMessage = 'Email and password are required';
-        _isLoading = false;
-        notifyListeners();
-        return false;
+        if (response is Map<String, dynamic>) {
+          final success = response['success'] ?? true;
+          if (success) {
+            // Normalize data payload coming from backend
+            Map<String, dynamic> data = {};
+            if (response.containsKey('data') && response['data'] is Map) {
+              data = Map<String, dynamic>.from(response['data']);
+            } else if (response.containsKey('user') && response['user'] is Map) {
+              data = Map<String, dynamic>.from(response['user']);
+            } else {
+              data = Map<String, dynamic>.from(response);
+            }
+
+            _authToken = (response['token'] ?? data['token'])?.toString();
+            if (!_isJwt(_authToken)) {
+              debugPrint('❌ Backend login did not return a valid JWT');
+              _errorMessage = 'Login failed. Invalid authentication token received.';
+            } else {
+              final roleString = data['role'] ?? data['userRole'] ?? response['role'];
+              if (roleString != null) {
+                _userRole = UserRole.fromString(roleString.toString());
+              }
+              _userId = (data['userId'] ?? data['id'])?.toString();
+              // Build a display name from available fields
+              final firstName = data['firstName'] ?? data['first_name'];
+              final lastName = data['lastName'] ?? data['last_name'];
+              _userName = (data['userName'] ?? data['name'] ?? ((firstName != null || lastName != null) ? '${firstName ?? ''} ${lastName ?? ''}'.trim() : null))?.toString();
+              _userEmail = (data['userEmail'] ?? data['email'])?.toString();
+              _isAuthenticated = true;
+
+              _apiService.setAuthToken(_authToken!);
+              try {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString('authToken', _authToken!);
+              } catch (e) {
+                debugPrint('Warning: failed to persist auth token: $e');
+              }
+
+              // Try to fetch full profile after login and populate provider state
+              try {
+                final prof = await fetchProfile();
+                if (prof != null) {
+                  debugPrint('✅ Profile loaded after login: ${prof['email'] ?? prof['id']}');
+                }
+              } catch (e) {
+                debugPrint('⚠️ Failed to fetch profile after login: $e');
+              }
+
+              _isLoading = false;
+              debugPrint('✅ LOGIN SUCCESS - Backend');
+              debugPrint('   Role: ${_userRole?.displayName}');
+              debugPrint('   User: $_userName');
+              notifyListeners();
+              return true;
+            }
+          } else {
+            debugPrint('⚠️ Backend login returned success=false: ${response['message'] ?? response}');
+            _errorMessage = (response['message'] ?? response['error'] ?? 'Invalid email or password').toString();
+          }
+        } else {
+          _errorMessage = 'Unexpected response from server';
+        }
+      } catch (e) {
+        debugPrint('❌ Backend login request failed: $e');
+        _errorMessage = 'Unable to login. Please check your connection and try again.';
       }
-
-      // Demo: Assign role based on email pattern
-      UserRole? assignedRole;
-      if (email.contains('admin')) {
-        assignedRole = UserRole.superAdmin;
-      } else if (email.contains('therapist')) {
-        assignedRole = UserRole.therapist;
-      } else if (email.contains('child')) {
-        assignedRole = UserRole.children;
-      } else {
-        // Default role if no pattern match
-        assignedRole = UserRole.therapist;
+      // Backend login failed: ensure auth state remains unauthenticated
+      _userRole = null;
+      _userId = null;
+      _userName = null;
+      _userEmail = null;
+      _authToken = null;
+      _isAuthenticated = false;
+      _apiService.clearAuthToken();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('authToken');
+      } catch (e) {
+        debugPrint('Warning: failed to clear stored auth token after login failure: $e');
       }
-
-      // Set user data from email (demo purposes)
-      _userRole = assignedRole;
-      _authToken = 'demo_token_${DateTime.now().millisecondsSinceEpoch}';
-      _userId = 'user_${email.replaceAll('@', '_').replaceAll('.', '_')}';
-      _userName = email.split('@')[0].replaceAll('.', ' ').toUpperCase();
-      _userEmail = email;
-      _isAuthenticated = true;
-
-      // Set auth token in API service
-      _apiService.setAuthToken(_authToken!);
-
-      print('✅ LOGIN SUCCESS - Demo Mode');
-      print('   Role: ${_userRole?.displayName}');
-      print('   User: $_userName');
-      print('   Email: $_userEmail');
 
       _isLoading = false;
       notifyListeners();
-      return true;
-      // ========================================
+      return false;
     } catch (e) {
       _errorMessage = 'Login error: $e';
-      print('❌ LOGIN ERROR: $e');
+      debugPrint('❌ LOGIN ERROR: $e');
       _isLoading = false;
       notifyListeners();
       return false;
@@ -188,13 +250,24 @@ class AuthProvider extends ChangeNotifier {
     required String email,
     required String password,
     required UserRole role,
+    String? adminToken, // Optional: token of an authenticated superuser performing this action
   }) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
+    // Save previous token to restore later
+    final prevToken = _authToken;
+    bool usedTempAdminToken = false;
+
     try {
-      final response = await _apiService.post('/auth/register', data: {
+      // If an adminToken is provided and looks like a JWT, temporarily set it on the ApiService
+      if (adminToken != null && _isJwt(adminToken)) {
+        _apiService.setAuthToken(adminToken);
+        usedTempAdminToken = true;
+      }
+
+      final response = await _apiService.post('/api/auth/register', data: {
         'name': name,
         'email': email,
         'password': password,
@@ -217,11 +290,57 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     } catch (e) {
-      _errorMessage = 'Registration error: $e';
-      print('Registration error: $e');
+      // Improve error messaging for Dio responses (show backend message/details)
+      String message = 'Registration error';
+      try {
+        if (e is DioException) {
+          final responseData = e.response?.data;
+          if (responseData is Map<String, dynamic>) {
+            // If backend provided validation errors array, convert to readable string
+            if (responseData['errors'] is List) {
+              final errors = (responseData['errors'] as List)
+                  .map((err) {
+                    if (err is Map<String, dynamic>) {
+                      final field = err['field'] ?? 'field';
+                      final msg = err['message'] ?? err['msg'] ?? err.toString();
+                      return '$field: $msg';
+                    }
+                    return err.toString();
+                  })
+                  .join('; ');
+              final top = responseData['message'] ?? 'Validation failed';
+              message = '$top: $errors';
+            } else {
+              message = responseData['message']?.toString() 
+                  ?? responseData['error']?.toString() 
+                  ?? responseData.toString();
+            }
+          } else if (responseData != null) {
+            message = responseData.toString();
+          } else {
+            message = e.message ?? e.toString();
+          }
+        } else {
+          message = e.toString();
+        }
+      } catch (_) {
+        message = e.toString();
+      }
+
+      _errorMessage = message;
+      debugPrint('Registration error: $e');
       _isLoading = false;
       notifyListeners();
       return false;
+    } finally {
+      // Restore previous auth header (if it was overridden by adminToken)
+      if (usedTempAdminToken) {
+        if (prevToken != null && _isJwt(prevToken)) {
+          _apiService.setAuthToken(prevToken);
+        } else {
+          _apiService.clearAuthToken();
+        }
+      }
     }
   }
 
@@ -236,9 +355,9 @@ class AuthProvider extends ChangeNotifier {
   /// }
   Future<void> logout() async {
     try {
-      await _apiService.post('/auth/logout', data: {});
+      await _apiService.post('/api/auth/logout', data: {});
     } catch (e) {
-      print('Logout error: $e');
+      debugPrint('Logout error: $e');
     } finally {
       // Clear local state regardless of backend response
       _userRole = null;
@@ -252,8 +371,67 @@ class AuthProvider extends ChangeNotifier {
       // Clear auth token from API service
       _apiService.clearAuthToken();
 
+      // Remove persisted auth token if present
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('authToken');
+      } catch (e) {
+        debugPrint('Warning: failed to remove stored auth token: $e');
+      }
+
       notifyListeners();
     }
+  }
+
+  /// Helper: fetch current profile from backend
+  Map<String, dynamic>? _profile;
+
+  Map<String, dynamic>? get userProfile => _profile;
+
+  Future<Map<String, dynamic>?> fetchProfile() async {
+    // If no valid JWT is present, skip calling protected endpoint
+    if (!_isJwt(_authToken)) {
+      print('⚠️ fetchProfile: no valid JWT present, skipping profile fetch');
+      return null;
+    }
+
+    try {
+      final response = await _apiService.get('/api/auth/profile');
+      if (response is Map<String, dynamic>) {
+        final success = response['success'];
+        if (success == null || success == true) {
+          final data = response['data'] ?? response;
+          if (data is Map<String, dynamic>) {
+            print('✅ fetchProfile: $data');
+            // Update local auth fields from profile
+            _profile = Map<String, dynamic>.from(data);
+            _userId = _profile?['id']?.toString() ?? _profile?['userId']?.toString() ?? _userId;
+            _userName = _profile?['fullName'] ?? _profile?['name'] ?? _userName;
+            _userEmail = _profile?['email']?.toString() ?? _userEmail;
+            final roleString = _profile?['role'] as String?;
+            if (roleString != null) _userRole = UserRole.fromString(roleString);
+            notifyListeners();
+            return Map<String, dynamic>.from(data);
+          }
+        } else {
+          print('⚠️ fetchProfile returned success=false: ${response['message']}');
+        }
+      }
+    } catch (e) {
+      if (e is DioException && e.response?.statusCode == 401) {
+        // Production token can change across environments; clear stale auth state on 401.
+        _authToken = null;
+        _isAuthenticated = false;
+        _apiService.clearAuthToken();
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('authToken');
+        } catch (_) {}
+        notifyListeners();
+      }
+      print('fetchProfile error: $e');
+    }
+    return null;
   }
 
   /// Reset theme to light mode

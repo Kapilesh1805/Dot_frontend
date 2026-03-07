@@ -8,12 +8,12 @@ class LoginEmailField extends StatelessWidget {
   final Function(String)? onChanged;
 
   const LoginEmailField({
-    Key? key,
+    super.key,
     required this.controller,
     this.hintText = 'Enter your email',
     this.label = 'Email',
     this.onChanged,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

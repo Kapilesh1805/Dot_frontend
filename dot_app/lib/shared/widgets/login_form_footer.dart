@@ -8,12 +8,12 @@ class LoginFormFooter extends StatelessWidget {
   final VoidCallback? onCreateAccount;
 
   const LoginFormFooter({
-    Key? key,
+    super.key,
     this.rememberMe = false,
     this.onRememberMeChanged,
     this.onForgotPassword,
     this.onCreateAccount,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

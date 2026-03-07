@@ -13,7 +13,7 @@ import 'package:dot_app/features/auth/presentation/pages/create_account_page.dar
 import 'package:dot_app/features/auth/data/providers/auth_provider.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({Key? key}) : super(key: key);
+  const LoginPage({super.key});
 
   @override
   State<LoginPage> createState() => _LoginPageState();

@@ -4,22 +4,15 @@ import 'package:dot_app/core/models/user_role.dart';
 import 'package:dot_app/features/auth/data/providers/auth_provider.dart';
 
 class DashboardMyAccount extends StatefulWidget {
-  const DashboardMyAccount({Key? key}) : super(key: key);
+  const DashboardMyAccount({super.key});
 
   @override
   State<DashboardMyAccount> createState() => _DashboardMyAccountState();
 }
 
 class _DashboardMyAccountState extends State<DashboardMyAccount> {
-  // Dummy data for demonstration
-  final Map<String, String> _userProfile = {
-    'name': 'John Therapist',
-    'email': 'therapist@example.com',
-    'phone': '+1 (555) 234-5678',
-    'qualification': 'M.Sc Psychology',
-    'experience': '5 years',
-    'joinDate': '2023-03-20',
-  };
+  // Profile is provided by AuthProvider (fetched from backend). We use AuthProvider values at render time.
+  // The legacy local map was removed to avoid stale/hardcoded values.
 
   @override
   void initState() {
@@ -77,11 +70,17 @@ class _DashboardMyAccountState extends State<DashboardMyAccount> {
   Widget build(BuildContext context) {
     return Consumer<AuthProvider>(
       builder: (context, authProvider, _) {
+        // Derive display values from AuthProvider (fall back to profile object if available)
+        final displayName = authProvider.userName ?? authProvider.userProfile?['fullName'] ?? authProvider.userProfile?['name'] ?? '${authProvider.userProfile?['firstName'] ?? ''} ${authProvider.userProfile?['lastName'] ?? ''}'.trim();
+        final displayEmail = authProvider.userEmail ?? authProvider.userProfile?['email'] ?? '';
+
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+
+            // NOTE: `displayName` and `displayEmail` will update when AuthProvider updates.
               // Title
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -141,9 +140,7 @@ class _DashboardMyAccountState extends State<DashboardMyAccount> {
                           ),
                           child: Center(
                             child: Text(
-                              _userProfile['name']!.isNotEmpty
-                                  ? _userProfile['name']![0].toUpperCase()
-                                  : 'U',
+                              displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U',
                               style: const TextStyle(
                                 fontSize: 32,
                                 fontWeight: FontWeight.bold,
@@ -159,7 +156,7 @@ class _DashboardMyAccountState extends State<DashboardMyAccount> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                _userProfile['name']!,
+                                displayName.isNotEmpty ? displayName : 'User',
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 18,
@@ -168,7 +165,7 @@ class _DashboardMyAccountState extends State<DashboardMyAccount> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'User ID: ${_userProfile['email']?.split('@')[0] ?? 'U001'}',
+                                displayEmail.isNotEmpty ? displayEmail : '',
                                 style: TextStyle(
                                   color: Colors.white.withOpacity(0.8),
                                   fontSize: 13,
@@ -194,26 +191,15 @@ class _DashboardMyAccountState extends State<DashboardMyAccount> {
                     _buildSettingOption(
                       icon: Icons.person_outline,
                       title: 'Name',
-                      subtitle: _userProfile['name'],
+                      subtitle: displayName,
                     ),
                     const SizedBox(height: 12),
                     _buildSettingOption(
                       icon: Icons.email_outlined,
                       title: 'Email',
-                      subtitle: _userProfile['email'],
+                      subtitle: displayEmail,
                     ),
                     const SizedBox(height: 12),
-                    _buildSettingOption(
-                      icon: Icons.phone_outlined,
-                      title: 'Phone',
-                      subtitle: _userProfile['phone'],
-                    ),
-                    const SizedBox(height: 12),
-                    _buildSettingOption(
-                      icon: Icons.school_outlined,
-                      title: 'Qualification',
-                      subtitle: _userProfile['qualification'],
-                    ),
                     const SizedBox(height: 20),
 
                     // Divider

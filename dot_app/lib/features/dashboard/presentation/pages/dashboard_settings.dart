@@ -4,20 +4,112 @@ import 'package:dot_app/core/themes/app_theme.dart';
 import 'package:dot_app/features/auth/data/providers/auth_provider.dart';
 
 class DashboardSettings extends StatefulWidget {
-  const DashboardSettings({Key? key}) : super(key: key);
+  const DashboardSettings({super.key});
 
   @override
   State<DashboardSettings> createState() => _DashboardSettingsState();
 }
 
 class _DashboardSettingsState extends State<DashboardSettings> {
-  // Dummy user data
+  // User profile state (populated from backend)
   Map<String, dynamic> _userProfile = {
     'name': 'Dr. Admin User',
     'id': 'ADMIN001',
     'email': 'admin@example.com',
     'phone': '+1 (555) 123-4567',
   };
+
+  bool _isLoadingProfile = false;
+  String? _profileError;
+
+  // Keep a reference to AuthProvider so we can listen to auth changes
+  AuthProvider? _authProvider;
+  String? _lastProfileId;
+
+  @override
+  void initState() {
+    super.initState();
+    // Defer to the first frame so context.read is available
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _authProvider = context.read<AuthProvider>();
+      // Load profile now if available
+      _loadUserProfile();
+      // Listen for auth changes (login/logout or different user)
+      _authProvider?.addListener(_authListener);
+    });
+  }
+
+  Future<bool> _loadUserProfile() async {
+    setState(() {
+      _isLoadingProfile = true;
+      _profileError = null;
+    });
+
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final profile = await authProvider.fetchProfile();
+
+      if (profile != null && profile.isNotEmpty) {
+        setState(() {
+          _userProfile = {
+            'name': profile['fullName'] ?? '${profile['firstName'] ?? ''} ${profile['lastName'] ?? ''}'.trim(),
+            'id': profile['id']?.toString() ?? profile['userId']?.toString() ?? authProvider.userId ?? '',
+            'email': profile['email'] ?? authProvider.userEmail ?? '',
+            'phone': profile['phoneNumber'] ?? profile['phone'] ?? '',
+          };
+        });
+        print('✅ Settings: loaded profile for ${_userProfile['email']}');
+        return true;
+      } else {
+        setState(() {
+          _profileError = 'Failed to load profile';
+        });
+        print('⚠️ Settings: profile fetch returned null/empty');
+        return false;
+      }
+    } catch (e) {
+      setState(() {
+        _profileError = 'Error loading profile: $e';
+      });
+      print('❌ Settings: error loading profile -> $e');
+      return false;
+    } finally {
+      setState(() {
+        _isLoadingProfile = false;
+      });
+    }
+  }
+
+  // Listener for AuthProvider changes to refresh profile when user logs in/out
+  void _authListener() {
+    final provider = _authProvider;
+    if (provider == null) return;
+
+    if (provider.isAuthenticated) {
+      final userId = provider.userId;
+      if (userId != _lastProfileId) {
+        _lastProfileId = userId;
+        _loadUserProfile();
+      }
+    } else {
+      // Clear profile when user logs out
+      setState(() {
+        _userProfile = {
+          'name': '',
+          'id': '',
+          'email': '',
+          'phone': '',
+        };
+        _profileError = null;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _authProvider?.removeListener(_authListener);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,12 +122,19 @@ class _DashboardSettingsState extends State<DashboardSettings> {
               // Header with title
               Padding(
                 padding: const EdgeInsets.only(bottom: 24.0),
-                child: Text(
-                  'Settings',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        color: AppTheme.textPrimaryColor,
-                        fontWeight: FontWeight.bold,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Settings',
+                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                              color: AppTheme.textPrimaryColor,
+                              fontWeight: FontWeight.bold,
+                            ),
                       ),
+                    ),
+
+                  ],
                 ),
               ),
 
@@ -69,57 +168,98 @@ class _DashboardSettingsState extends State<DashboardSettings> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Profile Header with Avatar and Name
-                    Row(
-                      children: [
-                        Container(
-                          width: 70,
-                          height: 70,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.3),
-                              width: 2,
+                    // Profile Header with Avatar and Name (shows loading/error states)
+                    if (_isLoadingProfile)
+                      Row(
+                        children: [
+                          const SizedBox(width: 8),
+                          const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                             ),
                           ),
-                          child: Center(
+                          const SizedBox(width: 12),
+                          const Expanded(
                             child: Text(
-                              _userProfile['name'][0].toUpperCase(),
-                              style: const TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                              'Loading profile...',
+                              style: TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (_profileError != null)
+                      Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: Colors.redAccent),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _profileError!,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _loadUserProfile,
+                            child: const Text('Retry', style: TextStyle(color: Colors.white)),
+                          ),
+                        ],
+                      )
+                    else
+                      Row(
+                        children: [
+                          Container(
+                            width: 70,
+                            height: 70,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.white.withOpacity(0.3),
+                                width: 2,
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _userProfile['name'],
+                            child: Center(
+                              child: Text(
+                                (((_userProfile['name'] ?? '') as String).isNotEmpty)
+                                    ? (((_userProfile['name'] ?? '') as String)[0].toUpperCase())
+                                    : '?',
                                 style: const TextStyle(
-                                  fontSize: 18,
+                                  fontSize: 32,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _userProfile['id'],
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.white.withOpacity(0.8),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  (authProvider.userName ?? (_userProfile['name'] ?? '')) as String,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  (authProvider.userEmail ?? (_userProfile['email'] ?? _userProfile['id'] ?? '')) as String,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.white.withOpacity(0.8),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     const SizedBox(height: 24),
 
                     // Divider
@@ -303,41 +443,25 @@ class _DashboardSettingsState extends State<DashboardSettings> {
   // ========================================
   // 🔧 BACKEND CONNECTIVITY - GET USER PROFILE
   // ========================================
-  // Backend Endpoint: GET /api/user/profile or GET /api/user/{userId}
+  // Backend Endpoint: GET /api/auth/profile
   //
   // Expected Response:
   // {
   //   "success": true,
   //   "data": {
-  //     "userId": "user_123",
-  //     "name": "Dr. John Smith",
+  //     "id": "user_123",
+  //     "firstName": "John",
+  //     "lastName": "Smith",
+  //     "fullName": "Dr. John Smith",
   //     "email": "john.smith@example.com",
-  //     "phone": "+1 (555) 987-6543",
+  //     "phoneNumber": "+1 (555) 987-6543",
   //     "role": "super_admin"
   //   }
   // }
   //
-  // Implementation:
-  // Future<void> _loadUserData() async {
-  //   try {
-  //     final authProvider = context.read<AuthProvider>();
-  //     final response = await apiService.get(
-  //       '/user/profile',
-  //       headers: {
-  //         'Authorization': 'Bearer ${authProvider.authToken}',
-  //       },
-  //     );
-  //
-  //     if (response['success']) {
-  //       setState(() {
-  //         _userProfile = response['data'];
-  //       });
-  //     }
-  //   } catch (e) {
-  //     ScaffoldMessenger.of(context).showSnackBar(
-  //       SnackBar(content: Text('Error loading profile: $e')),
-  //     );
-  //   }
-  // }
+  // Implementation note:
+  // Use `context.read<AuthProvider>().fetchProfile()` which calls GET /api/auth/profile
+  // and returns a Map<String, dynamic>? containing the profile data. The page shows
+  // loading and error states and maps fields into _userProfile for display.
   // ========================================
 }

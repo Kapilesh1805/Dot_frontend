@@ -14,8 +14,13 @@ enum UserRole {
   static UserRole fromString(String? roleString) {
     if (roleString == null) return UserRole.children;
 
-    switch (roleString.toLowerCase().replaceAll('_', '')) {
+    // Normalize common variants (strip underscores/spaces and to lower)
+    final normalized = roleString.toLowerCase().replaceAll('_', '').replaceAll(' ', '');
+
+    switch (normalized) {
       case 'superadmin':
+      case 'superuser':
+      case 'admin':
         return UserRole.superAdmin;
       case 'therapist':
         return UserRole.therapist;

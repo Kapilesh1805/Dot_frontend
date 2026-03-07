@@ -4,6 +4,8 @@ import '../../../../core/models/user_role.dart';
 import '../../../auth/data/providers/auth_provider.dart';
 import '../../data/providers/therapist_child_provider.dart';
 import '../../data/providers/dashboard_navigation_provider.dart';
+import '../../data/services/therapist_service.dart';
+import '../../data/services/child_service.dart';
 import '../widgets/dashboard_sidebar.dart';
 import '../widgets/add_activity_dialog.dart';
 import 'dashboard_home.dart';
@@ -14,6 +16,7 @@ import 'dashboard_report.dart';
 import 'dashboard_alerts.dart';
 import 'dashboard_my_account.dart';
 import 'dashboard_cognitive_skills.dart';
+import 'dashboard_therapist_submissions.dart';
 
 class DashboardLayout extends StatefulWidget {
   const DashboardLayout({super.key});
@@ -23,6 +26,16 @@ class DashboardLayout extends StatefulWidget {
 }
 
 class _DashboardLayoutState extends State<DashboardLayout> {
+  final TherapistService _therapistService = TherapistService();
+  final ChildService _childService = ChildService();
+
+  bool _isAssignDialogLoading = false;
+  bool _isAssignSubmitting = false;
+  List<Map<String, dynamic>> _assignDialogTherapists = [];
+  List<Map<String, dynamic>> _assignDialogChildren = [];
+  String? _selectedTherapistIdForAssign;
+  String? _selectedChildIdForAssign;
+
   @override
   void initState() {
     super.initState();
@@ -334,6 +347,22 @@ class _DashboardLayoutState extends State<DashboardLayout> {
                                       ],
                                     ),
                                   ),
+                                  const SizedBox(height: 12),
+                                  // ASSIGN THERAPIST Icon
+                                  GestureDetector(
+                                    onTap: () => _openAssignTherapistDialog(),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.start,
+                                      children: [
+                                        Icon(Icons.assignment_ind, color: const Color(0xFF1FC7E9), size: 24),
+                                        const SizedBox(width: 8),
+                                        const Text(
+                                          'ASSIGN THERAPIST',
+                                          style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ] else if (userRole == UserRole.therapist) ...[
                                   Container(
                                     width: double.infinity,
@@ -434,6 +463,7 @@ class _DashboardLayoutState extends State<DashboardLayout> {
           DashboardChild(),
           DashboardReport(),
           DashboardAlerts(),
+          TherapistSubmissionsPage(),
           DashboardMyAccount(),
         ];
       case UserRole.children:
@@ -863,7 +893,7 @@ class _DashboardLayoutState extends State<DashboardLayout> {
                             borderRadius: BorderRadius.circular(8),
                           ),
                         ),
-                        onPressed: () {
+                        onPressed: () async {
                           // Store data before any navigation/disposal
                           final therapistData = {
                             'name': nameController.text,
@@ -1113,7 +1143,7 @@ class _DashboardLayoutState extends State<DashboardLayout> {
                             borderRadius: BorderRadius.circular(8),
                           ),
                         ),
-                        onPressed: () {
+                        onPressed: () async {
                           // Store data before any navigation/disposal
                           final childData = {
                             'name': nameController.text,
@@ -1137,7 +1167,13 @@ class _DashboardLayoutState extends State<DashboardLayout> {
                           
                           // Get the provider and add child after dialog closes
                           final provider = Provider.of<TherapistChildProvider>(context, listen: false);
-                          provider.addChild(childData);
+                          final auth = Provider.of<AuthProvider>(context, listen: false);
+                          final roleStr = auth.userRole?.backendValue ?? auth.userRole?.toString();
+                          await provider.addChild(
+                            childData,
+                            role: roleStr,
+                            userId: auth.userId,
+                          );
                           
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -1172,22 +1208,22 @@ class _DashboardLayoutState extends State<DashboardLayout> {
     // Get current activities list from provider BEFORE showing dialog
     final provider = Provider.of<TherapistChildProvider>(context, listen: false);
     final currentActivities = provider.activities;
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final roleStr = auth.userRole?.backendValue ?? auth.userRole?.toString();
 
     // Show dialog and await result
     final newActivity = await AddActivityDialog.show(
       context: context,
       currentActivities: currentActivities,
+      onCreatedRefresh: () async {
+        await provider.loadActivitiesFromServer(role: roleStr);
+      },
     );
 
     // Dialog has fully closed - safe to update UI
     if (newActivity != null && mounted) {
-      // Get fresh provider reference after dialog closes
-      final freshProvider = Provider.of<TherapistChildProvider>(context, listen: false);
       final activityName = newActivity['name'] ?? 'Activity';
-      
-      // Add to provider
-      freshProvider.addActivity(newActivity);
-      
+
       // Show success message
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1199,6 +1235,277 @@ class _DashboardLayoutState extends State<DashboardLayout> {
         );
       }
     }
+  }
+
+  String? _extractEntityId(Map<String, dynamic> item) {
+    final raw = item['id'] ?? item['_id'] ?? item['Id'];
+    final id = raw?.toString().trim();
+    if (id == null || id.isEmpty) return null;
+    return id;
+  }
+
+  String _extractEntityName(Map<String, dynamic> item, {String fallback = 'Unknown'}) {
+    final candidates = [
+      item['name'],
+      item['Name'],
+      item['fullName'],
+    ];
+    for (final value in candidates) {
+      final text = value?.toString().trim() ?? '';
+      if (text.isNotEmpty) return text;
+    }
+
+    final first = (item['firstName'] ?? '').toString().trim();
+    final last = (item['lastName'] ?? '').toString().trim();
+    final combined = '$first $last'.trim();
+    return combined.isNotEmpty ? combined : fallback;
+  }
+
+  bool _hasTherapistAssignment(dynamic value) {
+    if (value == null) return false;
+
+    if (value is String) {
+      final normalized = value.trim().toLowerCase();
+      return normalized.isNotEmpty &&
+          normalized != 'null' &&
+          normalized != 'undefined' &&
+          normalized != 'none' &&
+          normalized != 'n/a';
+    }
+
+    if (value is Map) {
+      if (value.isEmpty) return false;
+      final nestedId = value['_id'] ??
+          value['id'] ??
+          value['Id'] ??
+          value['therapistId'] ??
+          value['assignedTherapistId'];
+      if (nestedId == null) return false;
+      return _hasTherapistAssignment(nestedId);
+    }
+
+    if (value is Iterable) {
+      return value.isNotEmpty;
+    }
+
+    return true;
+  }
+
+  bool _isUnassignedChild(Map<String, dynamic> child) {
+    final assignmentCandidates = [
+      child['therapistId'],
+      child['assignedTherapist'],
+      child['therapist'],
+      child['assignedTherapistId'],
+    ];
+
+    return !assignmentCandidates.any(_hasTherapistAssignment);
+  }
+
+  Future<void> _fetchAssignDialogData(StateSetter setDialogState, BuildContext dialogContext) async {
+    setDialogState(() {
+      _isAssignDialogLoading = true;
+    });
+
+    try {
+      final therapists = await _therapistService.fetchTherapists();
+      final children = await _childService.fetchChildren();
+
+      final therapistList = therapists
+          .whereType<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .where((entry) => _extractEntityId(entry) != null)
+          .toList();
+
+      final childList = children
+          .whereType<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .where((entry) => _extractEntityId(entry) != null)
+          .where(_isUnassignedChild)
+          .toList();
+
+      if (!mounted || !dialogContext.mounted) return;
+      setDialogState(() {
+        _assignDialogTherapists = therapistList;
+        _assignDialogChildren = childList;
+        _isAssignDialogLoading = false;
+      });
+    } catch (e) {
+      if (!mounted || !dialogContext.mounted) return;
+      setDialogState(() {
+        _assignDialogTherapists = [];
+        _assignDialogChildren = [];
+        _isAssignDialogLoading = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to load therapists/children: $e'),
+          backgroundColor: Colors.red[600],
+        ),
+      );
+    }
+  }
+
+  void _openAssignTherapistDialog() {
+    _selectedTherapistIdForAssign = null;
+    _selectedChildIdForAssign = null;
+    _assignDialogTherapists = [];
+    _assignDialogChildren = [];
+    _isAssignDialogLoading = true;
+    _isAssignSubmitting = false;
+
+    bool hasRequestedData = false;
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            if (!hasRequestedData) {
+              hasRequestedData = true;
+              _fetchAssignDialogData(setDialogState, dialogContext);
+            }
+
+            return AlertDialog(
+              title: const Text('Assign Therapist to Child'),
+              content: SizedBox(
+                width: 460,
+                child: _isAssignDialogLoading
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    : SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Select Therapist',
+                              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 8),
+                            if (_assignDialogTherapists.isEmpty)
+                              const Text('No therapists found')
+                            else
+                              ..._assignDialogTherapists.map((therapist) {
+                                final therapistId = _extractEntityId(therapist)!;
+                                final therapistName = _extractEntityName(therapist, fallback: 'Therapist');
+                                return RadioListTile<String>(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  value: therapistId,
+                                  groupValue: _selectedTherapistIdForAssign,
+                                  onChanged: (value) {
+                                    setDialogState(() {
+                                      _selectedTherapistIdForAssign = value;
+                                    });
+                                  },
+                                  title: Text(therapistName),
+                                );
+                              }),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Select Child',
+                              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 8),
+                            if (_assignDialogChildren.isEmpty)
+                              const Text('No unassigned children available')
+                            else
+                              ..._assignDialogChildren.map((child) {
+                                final childId = _extractEntityId(child)!;
+                                final childName = _extractEntityName(child, fallback: 'Child');
+                                return RadioListTile<String>(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  value: childId,
+                                  groupValue: _selectedChildIdForAssign,
+                                  onChanged: (value) {
+                                    setDialogState(() {
+                                      _selectedChildIdForAssign = value;
+                                    });
+                                  },
+                                  title: Text(childName),
+                                );
+                              }),
+                          ],
+                        ),
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: _isAssignSubmitting ? null : () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: _isAssignDialogLoading || _isAssignSubmitting
+                      ? null
+                      : () async {
+                          if (_selectedTherapistIdForAssign == null || _selectedChildIdForAssign == null) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              const SnackBar(content: Text('Please select both therapist and child')),
+                            );
+                            return;
+                          }
+
+                          setDialogState(() {
+                            _isAssignSubmitting = true;
+                          });
+
+                          try {
+                            final response = await _therapistService.assignTherapistToChildByAdmin(
+                              childId: _selectedChildIdForAssign!,
+                              therapistId: _selectedTherapistIdForAssign!,
+                            );
+
+                            final success = response['success'] == true;
+                            if (!success) {
+                              throw Exception(response['message']?.toString() ?? 'Failed to assign therapist');
+                            }
+
+                            final provider = Provider.of<TherapistChildProvider>(this.context, listen: false);
+                            await provider.loadChildrenFromServer();
+                            await provider.loadTherapistsFromServer();
+
+                            if (!mounted) return;
+                            Navigator.of(dialogContext).pop();
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text(response['message']?.toString() ?? 'Therapist assigned successfully'),
+                                backgroundColor: Colors.green[600],
+                              ),
+                            );
+                          } catch (e) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text('Failed to assign therapist: $e'),
+                                backgroundColor: Colors.red[600],
+                              ),
+                            );
+                          } finally {
+                            if (dialogContext.mounted) {
+                              setDialogState(() {
+                                _isAssignSubmitting = false;
+                              });
+                            }
+                          }
+                        },
+                  child: _isAssignSubmitting
+                      ? const SizedBox(
+                          height: 16,
+                          width: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Assign'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   void _showMobileRightPanelModal(BuildContext context, UserRole userRole) {
@@ -1353,6 +1660,37 @@ class _DashboardLayoutState extends State<DashboardLayout> {
                                     const SizedBox(width: 12),
                                     const Text(
                                       'Add Activity',
+                                      style: TextStyle(
+                                        color: Colors.black,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                            child: InkWell(
+                              onTap: () {
+                                Navigator.pop(context);
+                                _openAssignTherapistDialog();
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.assignment_ind, color: Color(0xFF1FC7E9), size: 20),
+                                    const SizedBox(width: 12),
+                                    const Text(
+                                      'Assign Therapist',
                                       style: TextStyle(
                                         color: Colors.black,
                                         fontSize: 14,

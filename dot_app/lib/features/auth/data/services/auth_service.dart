@@ -6,7 +6,7 @@ import 'package:dot_app/shared/services/api_service.dart';
 /// 🔗 BACKEND DEVELOPER - START HERE
 /// ═══════════════════════════════════════════════════════════════════
 /// 
-/// BASE API URL: http://localhost:3000  (Change this to your backend URL)
+/// BASE API URL: https://dot-complete-backend.onrender.com
 /// 
 /// API ENDPOINTS NEEDED:
 /// 1. POST /auth/login
@@ -30,8 +30,7 @@ class AuthService {
   /// LOGIN ENDPOINT DETAILS
   /// ═══════════════════════════════════════════════════════════════════
   /// 
-  /// FULL URL: POST http://localhost:3000/auth/login
-  /// (Replace localhost:3000 with your actual backend URL)
+  /// FULL URL: POST https://dot-complete-backend.onrender.com/auth/login
   /// 
   /// Headers required:
   ///   Content-Type: application/json
@@ -73,7 +72,7 @@ class AuthService {
   }) async {
     try {
       final response = await _apiService.post(
-        '/auth/login',
+        '/api/auth/login',
         data: {
           'email': email,
           'password': password,
@@ -111,8 +110,7 @@ class AuthService {
   /// REGISTER ENDPOINT DETAILS
   /// ═══════════════════════════════════════════════════════════════════
   /// 
-  /// FULL URL: POST http://localhost:3000/auth/register
-  /// (Replace localhost:3000 with your actual backend URL)
+  /// FULL URL: POST https://dot-complete-backend.onrender.com/auth/register
   /// 
   /// REQUEST FORMAT:
   /// {
@@ -141,7 +139,7 @@ class AuthService {
   }) async {
     try {
       final response = await _apiService.post(
-        '/auth/register',
+        '/api/auth/register',
         data: {
           'email': email,
           'password': password,
@@ -175,8 +173,7 @@ class AuthService {
   /// FORGOT PASSWORD ENDPOINT DETAILS
   /// ═══════════════════════════════════════════════════════════════════
   /// 
-  /// FULL URL: POST http://localhost:3000/auth/forgot-password
-  /// (Replace localhost:3000 with your actual backend URL)
+  /// FULL URL: POST https://dot-complete-backend.onrender.com/auth/forgot-password
   /// 
   /// REQUEST FORMAT:
   /// {
@@ -201,7 +198,7 @@ class AuthService {
   }) async {
     try {
       final response = await _apiService.post(
-        '/auth/forgot-password',
+        '/api/auth/forgot-password',
         data: {
           'email': email,
         },
@@ -233,8 +230,7 @@ class AuthService {
   /// LOGOUT ENDPOINT DETAILS
   /// ═══════════════════════════════════════════════════════════════════
   /// 
-  /// FULL URL: POST http://localhost:3000/auth/logout
-  /// (Replace localhost:3000 with your actual backend URL)
+  /// FULL URL: POST https://dot-complete-backend.onrender.com/auth/logout
   /// 
   /// Headers required:
   ///   Authorization: Bearer <user_token>

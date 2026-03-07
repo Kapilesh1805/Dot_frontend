@@ -4,7 +4,7 @@ class AppConstants {
   static const String appVersion = '1.0.0';
   
   // API Configuration
-  static const String baseUrl = 'https://api.example.com';
+  static const String baseUrl = 'https://dot-complete-backend.onrender.com';
   static const int connectionTimeout = 30; // seconds
   static const int receiveTimeout = 30; // seconds
   

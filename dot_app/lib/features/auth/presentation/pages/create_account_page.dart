@@ -6,9 +6,12 @@ import 'package:dot_app/shared/widgets/login_password_field.dart';
 import 'package:dot_app/shared/widgets/login_button.dart';
 import 'package:dot_app/shared/widgets/login_email_field.dart';
 import 'package:dot_app/shared/widgets/login_right_sidebar.dart';
+import 'package:provider/provider.dart';
+import 'package:dot_app/features/auth/data/providers/auth_provider.dart';
+import 'package:dot_app/features/dashboard/data/providers/therapist_child_provider.dart';
 
 class CreateAccountPage extends StatefulWidget {
-  const CreateAccountPage({Key? key}) : super(key: key);
+  const CreateAccountPage({super.key});
 
   @override
   State<CreateAccountPage> createState() => _CreateAccountPageState();
@@ -66,6 +69,12 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
       return;
     }
 
+    // Client-side password complexity check
+    if (!_isPasswordStrong(pass)) {
+      _showError('Password must contain at least one lowercase letter, one uppercase letter, and one number');
+      return;
+    }
+
     setState(() => _isLoading = true);
     
     // ========================================
@@ -83,50 +92,109 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     // ========================================
     
     try {
-      // TODO: Replace with actual backend call
-      await Future.delayed(const Duration(seconds: 1));
-      
+      // Call AuthProvider register to create account on backend
+      final authProvider = context.read<AuthProvider>();
+      final roleEnum = UserRole.fromString(_selectedRole);
+
+      // If Super Admin, ask for confirmation (we no longer collect existing admin credentials in UI)
+      String? adminToken;
+      if (roleEnum == UserRole.superAdmin) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Create Super Admin'),
+            content: const Text('You are about to create a Super Admin account. Proceed? Note: backend may reject this if configuration disallows public super admin creation.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Proceed')),
+            ],
+          ),
+        );
+
+        if (proceed != true) {
+          setState(() => _isLoading = false);
+          return; // user canceled
+        }
+        // adminToken intentionally left null; backend controls whether this is permitted
+      }
+
+      // Proceed with registration (adminToken may be null for non-superadmin registrations)
+      final success = await authProvider.register(
+        name: username,
+        email: email,
+        password: pass,
+        role: roleEnum,
+        adminToken: adminToken,
+      );
+
+      if (!mounted) return;
       setState(() => _isLoading = false);
-      // Pop with true to indicate account created
+
+    if (success) {
+      // Registration successful
+      if (!mounted) return;
+
+      // If a therapist or child account was created, refresh provider lists so UI reflects the new record
+      try {
+        final provider = Provider.of<TherapistChildProvider>(context, listen: false);
+        if (roleEnum == UserRole.therapist) {
+          await provider.loadTherapistsFromServer();
+        } else if (roleEnum == UserRole.children) {
+          await provider.loadChildrenFromServer();
+        }
+      } catch (e) {
+        // ignore provider errors
+      }
+
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Success'),
+          content: const Text('Account created successfully. You can now log in.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted) return;
       Navigator.of(context).pop(true);
+    } else {
+      // Show error from provider if available
+      final message = authProvider.errorMessage ?? 'Registration failed';
+      if (!mounted) return;
+      _showError(message);
+    }
     } catch (e) {
       setState(() => _isLoading = false);
       _showError('Failed to create account: ${e.toString()}');
     }
   }
 
+  // Simple password strength check: at least one lowercase, one uppercase, one number
+  bool _isPasswordStrong(String p) {
+    final hasLower = RegExp(r'[a-z]').hasMatch(p);
+    final hasUpper = RegExp(r'[A-Z]').hasMatch(p);
+    final hasNumber = RegExp(r'[0-9]').hasMatch(p);
+    return hasLower && hasUpper && hasNumber;
+  }
+
   Widget _buildForm(BuildContext context, double width) {
     return SizedBox(
       width: width,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Create account',
-            style: Theme.of(context).textTheme.displaySmall?.copyWith(color: AppTheme.textPrimaryColor),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Fill in your details to create an account',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppTheme.textSecondaryColor),
-          ),
-          const SizedBox(height: 24),
-
-          // Username
-          Text(
-            'Username',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: AppTheme.textPrimaryColor,
-                ),
-          ),
-          const SizedBox(height: 8),
+          // Name / Username
           TextField(
             controller: _usernameController,
-            style: const TextStyle(color: AppTheme.textPrimaryColor),
-            cursorColor: AppTheme.primaryColor,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppTheme.textPrimaryColor),
             decoration: InputDecoration(
-              hintText: 'Enter username',
+              labelText: 'Name',
+              hintText: 'Enter your name',
               hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppTheme.textTertiaryColor),
               prefixIcon: Icon(Icons.person_outline, color: AppTheme.textTertiaryColor),
               filled: true,
@@ -136,6 +204,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
               focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: AppTheme.primaryColor, width: 2)),
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             ),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 16),
 
@@ -188,21 +257,21 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
               dropdownColor: Colors.white,
               items: [
                 DropdownMenuItem(
-                  value: UserRole.superAdmin.backendValue,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                    child: Text(
-                      UserRole.superAdmin.displayName,
-                      style: const TextStyle(color: Colors.black),
-                    ),
-                  ),
-                ),
-                DropdownMenuItem(
                   value: UserRole.therapist.backendValue,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16.0),
                     child: Text(
                       UserRole.therapist.displayName,
+                      style: const TextStyle(color: Colors.black),
+                    ),
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: UserRole.superAdmin.backendValue,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                    child: Text(
+                      UserRole.superAdmin.displayName,
                       style: const TextStyle(color: Colors.black),
                     ),
                   ),

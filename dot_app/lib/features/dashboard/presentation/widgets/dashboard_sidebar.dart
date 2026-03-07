@@ -9,12 +9,12 @@ class DashboardSidebar extends StatelessWidget {
   final VoidCallback? onSignOut;
 
   const DashboardSidebar({
-    Key? key,
+    super.key,
     required this.selectedIndex,
     required this.onItemSelected,
     this.userRole,
     this.onSignOut,
-  }) : super(key: key);
+  });
 
   List<({IconData icon, String label, int index})> _getMenuItems() {
     // Filter based on role - indices must match the pages array in _getPagesByRole()
@@ -31,14 +31,15 @@ class DashboardSidebar extends StatelessWidget {
           (icon: Icons.settings_outlined, label: 'Settings', index: 6),
         ];
       case UserRole.therapist:
-        // Pages: Dashboard (0), Activity (1), Child (2), Report (3), Alerts (4), My Account (5)
+        // Pages: Dashboard (0), Activity (1), Child (2), Report (3), Alerts (4), Submissions (5), My Account (6)
         return [
           (icon: Icons.dashboard_outlined, label: 'Dashboard', index: 0),
           (icon: Icons.history, label: 'Activity', index: 1),
           (icon: Icons.child_care_outlined, label: 'Child', index: 2),
           (icon: Icons.insert_chart_outlined, label: 'Report', index: 3),
           (icon: Icons.notifications_none, label: 'Alerts', index: 4),
-          (icon: Icons.person, label: 'My Account', index: 5),
+          (icon: Icons.video_library, label: 'Submissions', index: 5),
+          (icon: Icons.person, label: 'My Account', index: 6),
         ];
       case UserRole.children:
         // Pages: Home (0), Activities (1), Report (2), Alerts (3), Discover (4), Profile (5)

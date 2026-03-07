@@ -8,12 +8,12 @@ class LoginPasswordField extends StatefulWidget {
   final Function(String)? onChanged;
 
   const LoginPasswordField({
-    Key? key,
+    super.key,
     required this.controller,
     this.label = 'Password',
     this.hintText = 'Enter your password',
     this.onChanged,
-  }) : super(key: key);
+  });
 
   @override
   State<LoginPasswordField> createState() => _LoginPasswordFieldState();

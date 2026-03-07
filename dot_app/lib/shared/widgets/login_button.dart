@@ -9,13 +9,13 @@ class LoginButton extends StatelessWidget {
   final Color? textColor;
 
   const LoginButton({
-    Key? key,
+    super.key,
     this.label = 'LOGIN',
     required this.onPressed,
     this.isLoading = false,
     this.backgroundColor,
     this.textColor,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {

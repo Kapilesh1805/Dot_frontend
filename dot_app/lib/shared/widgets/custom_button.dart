@@ -12,7 +12,7 @@ class CustomButton extends StatelessWidget {
   final BorderRadius? borderRadius;
   
   const CustomButton({
-    Key? key,
+    super.key,
     required this.label,
     required this.onPressed,
     this.backgroundColor,
@@ -21,7 +21,7 @@ class CustomButton extends StatelessWidget {
     this.height = 48,
     this.isLoading = false,
     this.borderRadius,
-  }) : super(key: key);
+  });
   
   @override
   Widget build(BuildContext context) {

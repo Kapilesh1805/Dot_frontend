@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:dot_app/core/themes/app_theme.dart';
+import 'package:dot_app/features/dashboard/data/services/therapist_service.dart';
+import 'package:dot_app/features/auth/data/providers/auth_provider.dart';
 import '../../data/providers/therapist_child_provider.dart';
 
 class DashboardChild extends StatefulWidget {
-  const DashboardChild({Key? key}) : super(key: key);
+  const DashboardChild({super.key});
 
   @override
   State<DashboardChild> createState() => _DashboardChildState();
 }
 
 class _DashboardChildState extends State<DashboardChild> {
-  List<dynamic> _children = [];
   bool _loading = true;
 
   // Controllers for form
@@ -20,7 +20,10 @@ class _DashboardChildState extends State<DashboardChild> {
   late TextEditingController _conditionController;
   late TextEditingController _parentNameController;
   late TextEditingController _parentContactController;
-  String _selectedGender = 'Male';
+  late TextEditingController _emailController;
+  late TextEditingController _passwordController;
+  late TextEditingController _dobController;
+  String _selectedGender = 'male';
 
   @override
   void initState() {
@@ -30,6 +33,11 @@ class _DashboardChildState extends State<DashboardChild> {
     _conditionController = TextEditingController();
     _parentNameController = TextEditingController();
     _parentContactController = TextEditingController();
+    _emailController = TextEditingController();
+    _passwordController = TextEditingController();
+    _dobController = TextEditingController();
+
+    // Load children based on user role
     _loadChildren();
   }
 
@@ -40,523 +48,606 @@ class _DashboardChildState extends State<DashboardChild> {
     _conditionController.dispose();
     _parentNameController.dispose();
     _parentContactController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _dobController.dispose();
     super.dispose();
   }
 
   Future<void> _loadChildren() async {
-    // ========================================
-    // 🔧 BACKEND CONNECTIVITY - CHILDREN LIST
-    // ========================================
-    // Endpoint: GET /children/list
-    // Service Method: ChildService.fetchChildren()
-    // Expected Response: List<Child>
-    // Response Format: [
-    //   {
-    //     id: string,
-    //     name: string,
-    //     age: number,
-    //     gender: string,
-    //     grade: string,
-    //     parentName: string,
-    //     parentContact: string,
-    //     status: string ("active" | "inactive"),
-    //     therapistAssigned: boolean
-    //   }
-    // ]
-    // On Error: Shows empty state
-    // ========================================
-    
     setState(() => _loading = true);
     try {
-      await Future.delayed(const Duration(milliseconds: 500));
-      setState(() {
-        _children = [];
-        _loading = false;
-      });
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      final provider = Provider.of<TherapistChildProvider>(context, listen: false);
+      
+      final role = authProvider.userRole;
+      final userId = authProvider.userId;
+      
+      debugPrint('🔍 Loading children for role: ${role?.backendValue}, userId: $userId');
+      
+      // Load children based on role
+      await provider.loadChildrenByRole(
+        role: role?.backendValue ?? role?.toString(),
+        userId: userId,
+      );
+      
+      debugPrint('✅ Children loaded: ${provider.children.length}');
+      
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     } catch (e) {
-      print('Error loading children: $e');
-      setState(() {
-        _children = [];
-        _loading = false;
-      });
+      debugPrint('❌ Error loading children: $e');
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     }
   }
 
+  // Helper to safely get child ID from different possible field names
+  String? _getChildId(Map<String, dynamic> child) {
+    return (child['id'] ?? child['_id'] ?? child['Id'])?.toString();
+  }
+
+  // Helper to safely get field value with fallback to different field names
+  String _getFieldValue(Map<String, dynamic> child, List<String> fieldNames, {String defaultValue = ''}) {
+    for (var fieldName in fieldNames) {
+      if (child[fieldName] != null) {
+        return child[fieldName].toString();
+      }
+    }
+    return defaultValue;
+  }
+
   void _showAddChildDialog({int? index}) {
+    final provider = Provider.of<TherapistChildProvider>(context, listen: false);
+    final children = provider.children;
     final isEditing = index != null;
-    
+    final formKey = GlobalKey<FormState>();
+    final emailRegex = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+    final strongPasswordRegex = RegExp(r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{6,}$');
+
     if (isEditing) {
-      final child = _children[index];
-      _nameController.text = child['name'] ?? '';
-      _ageController.text = child['age']?.toString() ?? '';
-      _conditionController.text = child['condition'] ?? '';
-      _parentNameController.text = child['parentName'] ?? '';
-      _parentContactController.text = child['parentContact'] ?? '';
-      _selectedGender = child['gender'] ?? 'Male';
+      if (index! < 0 || index >= children.length) {
+        debugPrint('Invalid index: $index');
+        return;
+      }
+
+      final child = children[index] as Map<String, dynamic>;
+      debugPrint('Editing child data: $child');
+      
+      // Use helper methods to get values with fallbacks
+      _nameController.text = _getFieldValue(child, ['name', 'Name'], defaultValue: '');
+      _ageController.text = _getFieldValue(child, ['age', 'Age'], defaultValue: '');
+      _conditionController.text = _getFieldValue(child, ['condition', 'Condition'], defaultValue: '');
+      _parentNameController.text = _getFieldValue(child, ['parentName', 'ParentName', 'parent_name'], defaultValue: '');
+      _parentContactController.text = _getFieldValue(child, ['parentContact', 'ParentContact', 'parent_contact', 'phoneNumber'], defaultValue: '');
+      _emailController.text = _getFieldValue(child, ['email'], defaultValue: '');
+      _passwordController.clear();
+      _dobController.text = _getFieldValue(child, ['dateOfBirth', 'dob', 'DateOfBirth', 'DOB'], defaultValue: '');
+      
+      String genderValue = _getFieldValue(child, ['gender', 'Gender'], defaultValue: 'male').toLowerCase();
+      _selectedGender = (genderValue == 'female') ? 'female' : 'male';
+      
+      debugPrint('Populated form - Name: ${_nameController.text}, Age: ${_ageController.text}');
     } else {
       _nameController.clear();
       _ageController.clear();
       _conditionController.clear();
       _parentNameController.clear();
       _parentContactController.clear();
-      _selectedGender = 'Male';
+      _emailController.clear();
+      _passwordController.clear();
+      _dobController.clear();
+      _selectedGender = 'male';
     }
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(isEditing ? 'Edit Child' : 'Add New Child'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Name Field
-              TextField(
-                controller: _nameController,
-                decoration: InputDecoration(
-                  labelText: 'Child Name',
-                  hintText: 'e.g., Emma',
-                  prefixIcon: const Icon(Icons.person),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // Age and Gender Row
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _ageController,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'Age',
-                        hintText: 'e.g., 8',
-                        prefixIcon: const Icon(Icons.cake),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(isEditing ? 'Edit Child' : 'Add New Child'),
+              content: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Name Field
+                      TextFormField(
+                        controller: _nameController,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        validator: (value) {
+                          final name = value?.trim() ?? '';
+                          if (name.isEmpty) {
+                            return 'Child name is required';
+                          }
+                          return null;
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Child Name',
+                          hintText: 'e.g., Emma',
+                          prefixIcon: const Icon(Icons.person),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: _selectedGender,
-                      decoration: InputDecoration(
-                        labelText: 'Gender',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
+                      const SizedBox(height: 12),
+                      // Email Field
+                      TextFormField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        validator: (value) {
+                          final email = value?.trim() ?? '';
+                          if (email.isEmpty) {
+                            return 'Email is required';
+                          }
+                          if (!emailRegex.hasMatch(email)) {
+                            return 'Enter a valid email';
+                          }
+                          return null;
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Email',
+                          hintText: 'e.g., child@example.com',
+                          prefixIcon: const Icon(Icons.email),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                       ),
-                      items: const [
-                        DropdownMenuItem(value: 'Male', child: Text('Male')),
-                        DropdownMenuItem(value: 'Female', child: Text('Female')),
-                        DropdownMenuItem(value: 'Other', child: Text('Other')),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => _selectedGender = value);
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              // Condition
-              TextField(
-                controller: _conditionController,
-                decoration: InputDecoration(
-                  labelText: 'Condition',
-                  hintText: 'e.g., Autism, ADHD',
-                  prefixIcon: const Icon(Icons.medical_information),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // Parent Name
-              TextField(
-                controller: _parentNameController,
-                decoration: InputDecoration(
-                  labelText: 'Parent Name',
-                  hintText: 'e.g., Sarah Johnson',
-                  prefixIcon: const Icon(Icons.supervised_user_circle),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // Parent Contact
-              TextField(
-                controller: _parentContactController,
-                keyboardType: TextInputType.phone,
-                decoration: InputDecoration(
-                  labelText: 'Parent Contact',
-                  hintText: 'e.g., +1-555-0201',
-                  prefixIcon: const Icon(Icons.phone),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (_nameController.text.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter child name')),
-                );
-                return;
-              }
-
-              if (isEditing) {
-                // Backend call: PUT /children/{id}
-                // Expected request: {
-                //   "name": "Emma",
-                //   "age": "8",
-                //   "gender": "Female",
-                //   "grade": "Grade 2",
-                //   "parentName": "Sarah Johnson",
-                //   "parentContact": "+1-555-0201"
-                // }
-
-                setState(() {
-                  _children[index]['name'] = _nameController.text;
-                  _children[index]['age'] = _ageController.text;
-                  _children[index]['gender'] = _selectedGender;
-                  _children[index]['condition'] = _conditionController.text;
-                  _children[index]['parentName'] = _parentNameController.text;
-                  _children[index]['parentContact'] = _parentContactController.text;
-                });
-
-                // Update in provider so it reflects immediately
-                final provider = Provider.of<TherapistChildProvider>(context, listen: false);
-                final updatedChild = _children[index];
-                provider.updateChild(index, updatedChild);
-
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Child "${_nameController.text}" updated successfully',
-                    ),
-                  ),
-                );
-              } else {
-                // Backend call: POST /children/create
-                // Expected request: {
-                //   "name": "Emma",
-                //   "age": 8,
-                //   "gender": "Female",
-                //   "grade": "Grade 2",
-                //   "parentName": "Sarah Johnson",
-                //   "parentContact": "+1-555-0201"
-                // }
-
-                final newChild = <String, String>{
-                  'id': 'child_${DateTime.now().millisecondsSinceEpoch}',
-                  'name': _nameController.text,
-                  'age': _ageController.text,
-                  'gender': _selectedGender,
-                  'condition': _conditionController.text,
-                  'parentName': _parentNameController.text,
-                  'parentContact': _parentContactController.text,
-                };
-
-                // Add child to provider so it appears in the list
-                final provider = Provider.of<TherapistChildProvider>(context, listen: false);
-                provider.addChild(newChild);
-
-                // Also update local state for consistency
-                setState(() {
-                  _children.add(newChild);
-                });
-
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Child "${_nameController.text}" added successfully',
-                    ),
-                  ),
-                );
-              }
-              Navigator.pop(context);
-            },
-            child: Text(isEditing ? 'Update' : 'Add Child'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  @override
-  Widget build(BuildContext context) {
-    return Consumer<TherapistChildProvider>(
-      builder: (context, provider, _) {
-        final children = provider.children;
-        
-        return SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header with Add Button
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Children',
-                    style: Theme.of(context)
-                        .textTheme
-                        .displaySmall
-                        ?.copyWith(color: AppTheme.textPrimaryColor),
-                  ),
-                  ElevatedButton.icon(
-                onPressed: _showAddChildDialog,
-                icon: const Icon(Icons.add),
-                label: const Text('Add Child'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF3B82F6),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // Children List
-          if (_loading)
-            const Center(child: CircularProgressIndicator())
-          else if (children.isEmpty)
-            Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.child_care,
-                    size: 64,
-                    color: Colors.grey[300],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'No children yet',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Click "Add Child" to create one',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey[400],
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: children.length,
-              itemBuilder: (context, index) {
-                final child = children[index];
-                return GestureDetector(
-                  onTap: () => _showAddChildDialog(index: index),
-                  child: Card(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    elevation: 2,
-                    color: const Color(0xFF3B82F6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          // Avatar Circle
-                          Container(
-                            width: 70,
-                            height: 70,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white30,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.white.withOpacity(0.2),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
+                      if (!isEditing) ...[
+                        const SizedBox(height: 12),
+                        // Password Field (required for create)
+                        TextFormField(
+                          controller: _passwordController,
+                          obscureText: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          validator: (value) {
+                            final password = value?.trim() ?? '';
+                            if (password.isEmpty) {
+                              return 'Password is required';
+                            }
+                            if (!strongPasswordRegex.hasMatch(password)) {
+                              return 'Password must contain uppercase, lowercase, number and be at least 6 characters';
+                            }
+                            return null;
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Password',
+                            hintText: 'Min 6 chars, uppercase, lowercase, number',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            child: Center(
-                              child: Text(
-                                (child['name'] ?? '?')[0].toUpperCase(),
-                                style: const TextStyle(
-                                  fontSize: 32,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF3B82F6),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      // Age and Gender Row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _ageController,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: 'Age',
+                                hintText: 'e.g., 8',
+                                prefixIcon: const Icon(Icons.cake),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 16),
-                          // Details Column
+                          const SizedBox(width: 12),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.start,
-                              children: [
-                                // Name (visible first)
-                                Text(
-                                  child['name'] ?? 'N/A',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
+                            child: DropdownButtonFormField<String>(
+                              value: _selectedGender,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'male',
+                                  child: Text('Male'),
                                 ),
-                                const SizedBox(height: 3),
-                                // Condition (visible second)
-                                Text(
-                                  child['condition'] ?? 'N/A',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white70,
-                                    fontStyle: FontStyle.italic,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                // Info Row 1: Age, Gender
-                                Row(
-                                  children: [
-                                    // Age
-                                    Expanded(
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.cake, size: 14, color: Colors.white70),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            '${child['age'] ?? 'N/A'}',
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    // Gender
-                                    Expanded(
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.wc, size: 14, color: Colors.white70),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            child['gender'] ?? 'N/A',
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                // Info Row 2: Parent Name, Parent Contact
-                                Row(
-                                  children: [
-                                    // Parent Name
-                                    Expanded(
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.supervised_user_circle, size: 14, color: Colors.white70),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              child['parentName'] ?? 'N/A',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    // Parent Contact (truncated)
-                                    Expanded(
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.phone, size: 14, color: Colors.white70),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              child['parentContact'] ?? 'N/A',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                                DropdownMenuItem(
+                                  value: 'female',
+                                  child: Text('Female'),
                                 ),
                               ],
+                              onChanged: (value) {
+                                setDialogState(() {
+                                  _selectedGender = value ?? 'male';
+                                });
+                              },
+                              decoration: InputDecoration(
+                                labelText: 'Gender',
+                                prefixIcon: const Icon(Icons.person_outline),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          // Edit Button
-                          IconButton(
-                            icon: const Icon(Icons.edit, color: Colors.white, size: 20),
-                            onPressed: () => _showAddChildDialog(index: index),
-                            tooltip: 'Edit child',
                           ),
                         ],
                       ),
-                    ),
+                      const SizedBox(height: 12),
+                      // Parent Name Field
+                      TextField(
+                        controller: _parentNameController,
+                        decoration: InputDecoration(
+                          labelText: 'Parent Name',
+                          hintText: 'e.g., John Doe',
+                          prefixIcon: const Icon(Icons.people),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      // Parent Contact Field
+                      TextField(
+                        controller: _parentContactController,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          labelText: 'Parent Contact',
+                          hintText: 'e.g., +1234567890',
+                          prefixIcon: const Icon(Icons.phone),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      // Date of Birth Field
+                      TextField(
+                        controller: _dobController,
+                        readOnly: true,
+                        onTap: () async {
+                          final date = await showDatePicker(
+                            context: context,
+                            initialDate: DateTime.now(),
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime.now(),
+                          );
+                          if (date != null) {
+                            setDialogState(() {
+                              final yyyy = date.year.toString().padLeft(4, '0');
+                              final mm = date.month.toString().padLeft(2, '0');
+                              final dd = date.day.toString().padLeft(2, '0');
+                              _dobController.text = '$yyyy-$mm-$dd';
+                            });
+                          }
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Date of Birth',
+                          hintText: 'Select Date',
+                          prefixIcon: const Icon(Icons.calendar_today),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      // Add Condition Field
+                      TextField(
+                        controller: _conditionController,
+                        decoration: InputDecoration(
+                          labelText: 'Condition',
+                          hintText: 'e.g., Autism',
+                          prefixIcon: const Icon(Icons.medical_services),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                   ),
-                );
-              },
-            ),
-            ],
-          ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    if (!(formKey.currentState?.validate() ?? false)) {
+                      return;
+                    }
+
+                    // Build the child data
+                    final childData = <String, dynamic>{
+                      'name': _nameController.text.trim(),
+                      'age': int.tryParse(_ageController.text) ?? 0,
+                      'condition': _conditionController.text.trim(),
+                      'parentName': _parentNameController.text.trim(),
+                      'parentContact': _parentContactController.text.trim(),
+                      'email': _emailController.text.trim(),
+                      if (!isEditing) 'password': _passwordController.text.trim(),
+                      'dateOfBirth': _dobController.text.trim().isNotEmpty ? _dobController.text.trim() : null,
+                      'gender': _selectedGender.toLowerCase(),
+                    };
+
+                    // If editing, include the child ID
+                    if (isEditing) {
+                      final child = children[index!] as Map<String, dynamic>;
+                      final childId = _getChildId(child);
+                      if (childId != null && childId.isNotEmpty) {
+                        childData['id'] = childId;
+                      }
+                    }
+
+                    try {
+                      if (isEditing) {
+                        debugPrint('Updating child with data: $childData');
+                        await provider.updateChild(childData);
+                      } else {
+                        final auth = Provider.of<AuthProvider>(context, listen: false);
+                        final roleStr = auth.userRole?.backendValue ?? auth.userRole?.toString();
+                        final email = (childData['email'] ?? '').toString();
+                        final pwd = (childData['password'] ?? '').toString();
+                        if (!email.contains('@')) {
+                          throw Exception('Please enter a valid email');
+                        }
+                        if (pwd.length < 6) {
+                          throw Exception('Password must be at least 6 characters');
+                        }
+                        debugPrint('Adding new child with data: $childData');
+                        await provider.addChild(
+                          childData,
+                          role: roleStr,
+                          userId: auth.userId,
+                        );
+                      }
+                      
+                      // Reload children to get fresh data
+                      await _loadChildren();
+                      
+                      if (!mounted) return;
+                      Navigator.of(dialogContext).pop();
+                      
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(isEditing ? 'Child updated successfully' : 'Child added successfully'),
+                          backgroundColor: Colors.green,
+                        ),
+                      );
+                    } catch (e) {
+                      debugPrint('Error ${isEditing ? 'updating' : 'adding'} child: $e');
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Error: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
         );
+      },
+    );
+  }
+
+  void _showAssignTherapistDialog(Map<String, dynamic> child, int index) {
+    String? selectedTherapistId;
+    List<dynamic> therapists = [];
+    bool loading = true;
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(builder: (context, setState) {
+          // Load therapists once
+          if (loading) {
+            TherapistService().fetchTherapists().then((list) {
+              setState(() {
+                therapists = list;
+                loading = false;
+              });
+            }).catchError((e) {
+              setState(() {
+                therapists = [];
+                loading = false;
+              });
+            });
+          }
+
+          return AlertDialog(
+            title: const Text('Assign Therapist'),
+            content: loading
+                ? const SizedBox(height: 80, child: Center(child: CircularProgressIndicator()))
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (therapists.isEmpty) const Text('No therapists found'),
+                      if (therapists.isNotEmpty)
+                        DropdownButtonFormField<String>(
+                          value: selectedTherapistId,
+                          items: therapists
+                              .map<DropdownMenuItem<String>>((t) => DropdownMenuItem(
+                                    value: _getChildId(t),
+                                    child: Text(_getFieldValue(t, ['name', 'Name'], defaultValue: 'Therapist')),
+                                  ))
+                              .toList(),
+                          onChanged: (val) => setState(() => selectedTherapistId = val),
+                          decoration: const InputDecoration(labelText: 'Therapist'),
+                        ),
+                    ],
+                  ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: selectedTherapistId == null
+                    ? null
+                    : () async {
+                        Navigator.pop(context);
+                        final childId = _getChildId(child);
+                        try {
+                          final provider = Provider.of<TherapistChildProvider>(context, listen: false);
+                          final success = await provider.assignChildToTherapist(
+                            childId: childId!,
+                            therapistId: selectedTherapistId!,
+                            withActivities: true,
+                          );
+                          if (mounted) {
+                            if (success) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Therapist assigned'), backgroundColor: Colors.green),
+                              );
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Failed to assign'), backgroundColor: Colors.red),
+                              );
+                            }
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+                            );
+                          }
+                        }
+                      },
+                child: const Text('Assign'),
+              ),
+            ],
+          );
+        });
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Children'),
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadChildren,
+            tooltip: 'Refresh',
+          ),
+        ],
+      ),
+      body: Container(
+        color: Colors.white,
+        child: Consumer<TherapistChildProvider>(
+          builder: (context, provider, child) {
+            final children = provider.children;
+            
+            if (provider.isLoading || _loading) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            if (children.isEmpty) {
+              return Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.child_care, size: 80, color: Colors.grey[400]),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No children assigned',
+                      style: TextStyle(color: Colors.grey[600], fontSize: 18, fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Children assigned to you will appear here',
+                      style: TextStyle(color: Colors.grey[500], fontSize: 14),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return RefreshIndicator(
+              onRefresh: _loadChildren,
+              child: ListView.builder(
+                itemCount: children.length,
+                itemBuilder: (context, index) {
+                  final child = children[index];
+                  
+                  // Extract child details with fallbacks
+                  final childName = _getFieldValue(child, ['name', 'Name'], defaultValue: 'Unnamed');
+                  final ageValue = child['age'];
+                  final ageText = (ageValue != null && ageValue.toString().trim().isNotEmpty)
+                      ? ageValue.toString()
+                      : 'N/A';
+                  final parentName = _getFieldValue(child, ['parentName', 'ParentName', 'parent_name'], defaultValue: 'N/A');
+                  
+                  debugPrint('Displaying child $index: name=$childName, age=$ageText, parent=$parentName');
+                  
+                  return Card(
+                    color: Colors.blue.withOpacity(0.8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                    child: ListTile(
+                      title: Text(
+                        childName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                        ),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 4),
+                          Text(
+                            'Age: $ageText',
+                            style: const TextStyle(color: Colors.white70, fontSize: 14),
+                          ),
+                          Text(
+                            'Parent: $parentName',
+                            style: const TextStyle(color: Colors.white70, fontSize: 14),
+                          ),
+                        ],
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.edit, color: Colors.white),
+                        onPressed: () {
+                          if (index < 0 || index >= children.length) {
+                            debugPrint('Invalid index: $index');
+                            return;
+                          }
+                          _showAddChildDialog(index: index);
+                        },
+                      ),
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {
+          debugPrint('Add button clicked');
+          _showAddChildDialog();
         },
-      );
-    }
+        backgroundColor: Colors.blue,
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
 }

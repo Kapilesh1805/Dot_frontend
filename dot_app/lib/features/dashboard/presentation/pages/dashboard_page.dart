@@ -10,7 +10,7 @@ import 'package:dot_app/features/dashboard/presentation/pages/dashboard_settings
 import 'package:dot_app/features/dashboard/presentation/pages/dashboard_my_account.dart';
 
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({Key? key}) : super(key: key);
+  const DashboardPage({super.key});
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();

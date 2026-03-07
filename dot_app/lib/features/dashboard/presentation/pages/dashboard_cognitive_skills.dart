@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../auth/data/providers/auth_provider.dart';
+import 'game_routes.dart';
 
 
 class DashboardCognitiveSkills extends StatefulWidget {
   final String moduleName;
 
   const DashboardCognitiveSkills({
-    Key? key,
+    super.key,
     this.moduleName = 'Cognitive Skills',
-  }) : super(key: key);
+  });
 
   @override
   State<DashboardCognitiveSkills> createState() =>
@@ -177,9 +178,15 @@ class _DashboardCognitiveSkillsState extends State<DashboardCognitiveSkills> {
   }
 
   void _startActivity(String activityName) {
-    // TODO: Backend API Integration
-    // POST /api/child/activity/{activityId}/start
-    // This will start the activity session for the child
+    final routeName = GameRoutes.routeForActivity(activityName);
+    if (routeName != null) {
+      Navigator.pushNamed(
+        context,
+        routeName,
+        arguments: {'gameName': activityName},
+      );
+      return;
+    }
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

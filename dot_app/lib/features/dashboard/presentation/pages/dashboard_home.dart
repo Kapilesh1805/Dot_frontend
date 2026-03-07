@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:dot_app/core/models/user_role.dart';
 import '../../../auth/data/providers/auth_provider.dart';
+import '../../data/providers/alert_provider.dart';
 import '../../data/providers/therapist_child_provider.dart';
 import '../../data/providers/dashboard_navigation_provider.dart';
+import '../../data/providers/dashboard_summary_provider.dart';
 
 
 class DashboardHome extends StatefulWidget {
@@ -14,13 +16,17 @@ class DashboardHome extends StatefulWidget {
 }
 
 class _DashboardHomeState extends State<DashboardHome> {
+  bool _isTherapistDataLoading = false;
+  String? _therapistDataError;
+
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
     final isMobile = screenWidth < 600;
 
-    return Consumer2<AuthProvider, TherapistChildProvider>(
-      builder: (context, authProvider, provider, _) {
+    return Consumer3<AuthProvider, TherapistChildProvider, DashboardSummaryProvider>(
+      builder: (context, authProvider, provider, dashboardSummaryProvider, _) {
+        final alertProvider = context.watch<AlertProvider>();
         // Check user role
         final isTherapist = authProvider.userRole == UserRole.therapist;
         final isSuperAdmin = authProvider.userRole == UserRole.superAdmin;
@@ -28,7 +34,7 @@ class _DashboardHomeState extends State<DashboardHome> {
 
         if (isSuperAdmin) {
           // Admin Dashboard Page
-          return _buildAdminDashboard(context, isMobile, provider);
+          return _buildAdminDashboard(context, isMobile, dashboardSummaryProvider);
         }
 
         if (isChild) {
@@ -47,33 +53,6 @@ class _DashboardHomeState extends State<DashboardHome> {
         }
 
         // Therapist Home Page
-        final children = provider.children;
-        final activities = provider.activities;
-        
-        // TODO: Backend API Integration
-        // GET /api/therapist/profile
-        // Description: Fetch therapist profile details (name, email, qualification, etc.)
-        // Response: {therapistId: 1, name: "Dr. Sarah Johnson", email: "sarah@example.com", qualification: "OT", contact: "123456"}
-        // Note: Therapist name should be stored in AuthProvider's userName field on login
-        
-        // TODO: Backend API Integration
-        // GET /api/therapist/missed-activities
-        // Description: Fetch all activities that children assigned to this therapist haven't completed
-        // Response: List of missed activities with child names and activity details
-        // Example: [{childId: 1, childName: "John", activityId: 5, activityName: "Speech Therapy", dueDate: "2025-12-15"}, ...]
-        
-        // TODO: Backend API Integration
-        // GET /api/therapist/children/incomplete-activities
-        // Description: Get all children assigned to this therapist and their incomplete activities count
-        // Response: List of children with their incomplete activity status
-        // Example: [{childId: 1, name: "John", age: 5, incompleteActivities: 3}, ...]
-        
-        // TODO: Backend API Integration  
-        // POST /api/therapist/activity/mark-complete
-        // Description: Mark an activity as completed for a child
-        // Params: {activityId, childId, completionDate}
-        // Response: {success: true/false, message: "Activity marked complete"}
-
         return SingleChildScrollView(
           child: Padding(
             padding: EdgeInsets.all(isMobile ? 12 : 20),
@@ -172,106 +151,207 @@ class _DashboardHomeState extends State<DashboardHome> {
                 ),
                 const SizedBox(height: 32),
 
-                // Quick Action Cards (My Clients, Activities, Alerts)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _buildQuickActionCard(
-                      icon: Icons.people,
-                      label: 'My Clients',
-                      isMobile: isMobile,
-                      onTap: () {
-                        // Navigate to Child page
-                        // For therapist: Dashboard (0), Activity (1), Child (2), Report (3), My Account (4)
-                        // Child is at index 2
-                        _navigateToPage(context, 2);
-                      },
+                // Quick Action Cards (My Clients, Activities, Missed)
+                Builder(
+                  builder: (context) {
+                    final childrenCount = provider.children.length;
+                    final activitiesCount = provider.activities.length;
+                    final missedCount =
+                        alertProvider.isLoading || _isTherapistDataLoading
+                            ? 0
+                            : alertProvider.overdueCount;
+
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _buildQuickActionCard(
+                          icon: Icons.people,
+                          label: 'My Clients\n$childrenCount',
+                          isMobile: isMobile,
+                          onTap: () => _navigateToPage(context, 2),
+                        ),
+                        _buildQuickActionCard(
+                          icon: Icons.games,
+                          label: 'Activities\n$activitiesCount',
+                          isMobile: isMobile,
+                          onTap: () => _navigateToPage(context, 1),
+                        ),
+                        _buildQuickActionCard(
+                          icon: Icons.notifications_active,
+                          label: 'Missed\n$missedCount',
+                          isMobile: isMobile,
+                          onTap: () => _navigateToPage(context, 4),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                if (_therapistDataError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.red.withValues(alpha: 0.25)),
+                      ),
+                      child: Text(
+                        _therapistDataError!,
+                        style: const TextStyle(color: Colors.redAccent),
+                      ),
                     ),
-                    _buildQuickActionCard(
-                      icon: Icons.games,
-                      label: 'Activities',
-                      isMobile: isMobile,
-                      onTap: () {
-                        // Navigate to Activity page (index 1 for therapist)
-                        _navigateToPage(context, 1);
-                      },
-                    ),
-                    _buildQuickActionCard(
-                      icon: Icons.notifications_active,
-                      label: 'Alerts',
-                      isMobile: isMobile,
-                      onTap: () {
-                        // Alerts: Show snackbar or navigate if available
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Alerts page coming soon')),
-                        );
-                      },
-                    ),
-                  ],
+                  ),
+                if (_isTherapistDataLoading)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
+                _buildTherapistRecentActivitiesSection(
+                  isMobile: isMobile,
+                  activities: provider.activities,
                 ),
                 const SizedBox(height: 32),
 
                 // Missed List Section
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Missed List',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
+                Builder(
+                  builder: (context) {
+                    if (_isTherapistDataLoading &&
+                        provider.children.isEmpty &&
+                        alertProvider.alerts.isEmpty) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (alertProvider.alerts.isEmpty) {
+                      return const Center(
+                        child: Text(
+                          'No missed activities.',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: Colors.grey,
                           ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Missed Activities by Children
-                    _buildMissedListTable(children, activities, isMobile),
-                  ],
+                        ),
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Missed List',
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                              ),
+                        ),
+                        const SizedBox(height: 8),
+                        ...alertProvider.alerts.take(8).map((alert) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                alert.activityName.trim().isEmpty
+                                    ? 'Unknown'
+                                    : alert.activityName.trim(),
+                              ),
+                              subtitle: Text(
+                                '${alert.childName.trim().isEmpty ? 'Unknown' : alert.childName.trim()}'
+                                '${alert.dueDate != null ? ' - Due ${_formatShortDate(alert.dueDate!.toLocal())}' : ''}',
+                              ),
+                            )),
+                      ],
+                    );
+                  },
                 ),
+
                 const SizedBox(height: 32),
 
                 // Activities List Section
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Activities List',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
-                          ),
-                    ),
-                    const SizedBox(height: 16),
+                Builder(
+                  builder: (context) {
+                    if (_isTherapistDataLoading && provider.activities.isEmpty) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (provider.activities.isEmpty) {
+                      return const Center(
+                        child: Text(
+                          'No activities available.',
+                          style: TextStyle(fontSize: 16, color: Colors.grey),
+                        ),
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Activities List',
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                              ),
+                        ),
+                        const SizedBox(height: 16),
+                        _buildActivitiesListTable(provider.activities, isMobile),
+                      ],
+                    );
+                  },
+                ),
 
-                    // List of activities
-                    if (activities.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey[300]!),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'No activities added yet',
-                            style: TextStyle(color: Colors.grey[600]),
+                // Therapist Created Activities Section
+                Builder(
+                  builder: (context) {
+                    if (_isTherapistDataLoading && provider.activities.isEmpty) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (provider.activities.isEmpty) {
+                      return const Center(
+                        child: Text(
+                          'No activities created by the therapist.',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: Colors.grey,
                           ),
                         ),
-                      )
-                    else
-                      Column(
-                        children: activities.asMap().entries.map((entry) {
-                          final activity = entry.value;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Text(
-                              '• ${activity['gameName'] ?? 'Activity'}',
-                              style: const TextStyle(fontSize: 14, color: Colors.black87),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                  ],
+                      );
+                    }
+                    final recent = _buildRecentTherapistActivities(provider.activities);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Therapist Created Activities',
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                              ),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          height: 200,
+                          child: ListView.builder(
+                            itemCount: recent.length,
+                            itemBuilder: (context, index) {
+                              final activity = recent[index];
+                              final name = (activity['name'] ??
+                                      activity['activityName'] ??
+                                      'Unnamed Activity')
+                                  .toString();
+                              final timestamp = _parseDate(
+                                activity['updatedAt'] ?? activity['createdAt'],
+                              );
+                              return ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(name),
+                                subtitle: Text(
+                                  'Updated on: ${_formatDateTimeLabel(timestamp)}',
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -326,115 +406,123 @@ class _DashboardHomeState extends State<DashboardHome> {
     );
   }
 
-  Widget _buildMissedListTable(
-    List<Map<String, dynamic>> children,
-    List<Map<String, dynamic>> activities,
-    bool isMobile,
-  ) {
-    // Calculate who missed which activities
-    final missedData = _calculateMissedActivities(children, activities);
+  Widget _buildTherapistRecentActivitiesSection({
+    required bool isMobile,
+    required List<Map<String, dynamic>> activities,
+  }) {
+    final recentActivities = _buildRecentTherapistActivities(activities);
 
-    if (missedData.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey[300]!),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Center(
-          child: Text(
-            'No missed activities',
-            style: TextStyle(color: Colors.grey[600]),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Recent Activity',
+          style: TextStyle(
+            fontSize: isMobile ? 18 : 20,
+            fontWeight: FontWeight.bold,
+            color: Colors.black,
           ),
         ),
-      );
-    }
-
-    return SingleChildScrollView(
-      scrollDirection: isMobile ? Axis.horizontal : Axis.vertical,
-      child: Table(
-        border: TableBorder.all(color: Colors.grey[300]!),
-        columnWidths: {
-          0: FixedColumnWidth(isMobile ? 150 : 200),
-          1: FixedColumnWidth(isMobile ? 150 : 200),
-        },
-        children: [
-          // Header Row
-          TableRow(
-            decoration: BoxDecoration(color: Colors.grey[100]),
-            children: [
-              _buildTableCell('Child Name', isHeader: true),
-              _buildTableCell('Missed Activity', isHeader: true),
-            ],
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: EdgeInsets.all(isMobile ? 14 : 18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF1FC7E9), Color(0xFF2BD4E3)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(12),
           ),
-          // Data Rows
-          ...missedData.asMap().entries.map((entry) {
-            final data = entry.value;
-            return TableRow(
-              children: [
-                _buildTableCell(data['childName']!),
-                _buildTableCell(data['missedActivity']!),
-              ],
-            );
-          }),
-        ],
-      ),
+          child: recentActivities.isEmpty
+              ? const Text(
+                  'No recent activity available.',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: recentActivities.map((activity) {
+                    final name = (activity['name'] ?? activity['activityName'] ?? 'Activity').toString();
+                    final timestamp = _parseDate(activity['updatedAt'] ?? activity['createdAt']);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 6, right: 10),
+                            child: Icon(
+                              Icons.circle,
+                              size: 8,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Activity "$name" updated',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _formatDateTimeLabel(timestamp),
+                                  style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+        ),
+      ],
     );
   }
 
-  Widget _buildTableCell(String text, {bool isHeader = false}) {
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontWeight: isHeader ? FontWeight.bold : FontWeight.normal,
-          fontSize: 13,
-          color: isHeader ? Colors.black : Colors.black87,
-        ),
-      ),
-    );
+  List<Map<String, dynamic>> _buildRecentTherapistActivities(List<Map<String, dynamic>> activities) {
+    final sorted = List<Map<String, dynamic>>.from(activities);
+    sorted.sort((a, b) {
+      final bDate = _parseDate(b['updatedAt'] ?? b['createdAt']);
+      final aDate = _parseDate(a['updatedAt'] ?? a['createdAt']);
+      if (aDate == null && bDate == null) return 0;
+      if (aDate == null) return 1;
+      if (bDate == null) return -1;
+      return bDate.compareTo(aDate);
+    });
+    return sorted.take(5).toList();
   }
 
-  List<Map<String, String>> _calculateMissedActivities(
-    List<Map<String, dynamic>> children,
-    List<Map<String, dynamic>> activities,
-  ) {
-    // TODO: BACKEND INTEGRATION - Replace with real API call
-    // This is a demo implementation showing the data structure
-    // 
-    // Production Implementation:
-    // 1. Call: GET /api/therapist/{therapistId}/children/{childId}/missed-activities
-    // 2. Returns: List of activities not completed by each child assigned to therapist
-    // 3. Process: Filter activities where completionStatus = 'incomplete' or 'pending'
-    // 
-    // Example Backend Response:
-    // {
-    //   "missedActivities": [
-    //     {"childId": 1, "childName": "John", "activityId": 5, "activityName": "Speech Therapy", "dueDate": "2025-12-15", "status": "incomplete"},
-    //     {"childId": 2, "childName": "Sarah", "activityId": 8, "activityName": "Fine Motor Skills", "dueDate": "2025-12-14", "status": "pending"},
-    //     ...
-    //   ]
-    // }
-    //
-    // Current Demo Logic:
-    // Shows first few children with first few activities as "missed" for testing UI
-    
-    final missed = <Map<String, String>>[];
+  String _normalizeStatus(dynamic rawStatus) {
+    final status = rawStatus?.toString().trim().toLowerCase() ?? '';
+    if (status == 'not completed') return 'not-completed';
+    return status;
+  }
 
-    for (int i = 0; i < children.length && i < 5; i++) {
-      for (int j = 0; j < activities.length && j < 2; j++) {
-        // Demo logic: every other combination is "missed"
-        if ((i + j) % 3 == 0) {
-          missed.add({
-            'childName': children[i]['name'] ?? 'Child $i',
-            'missedActivity': activities[j]['gameName'] ?? 'Activity $j',
-          });
-        }
-      }
-    }
+  DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    final raw = value.toString().trim();
+    if (raw.isEmpty) return null;
+    return DateTime.tryParse(raw)?.toLocal();
+  }
 
-    return missed.take(5).toList(); // Show max 5 missed items
+  String _formatShortDate(DateTime value) {
+    final month = value.month.toString().padLeft(2, '0');
+    final day = value.day.toString().padLeft(2, '0');
+    return '${value.year}-$month-$day';
+  }
+
+  String _formatDateTimeLabel(DateTime? value) {
+    if (value == null) return 'Unknown time';
+    final month = value.month.toString().padLeft(2, '0');
+    final day = value.day.toString().padLeft(2, '0');
+    final hour = value.hour.toString().padLeft(2, '0');
+    final minute = value.minute.toString().padLeft(2, '0');
+    return '${value.year}-$month-$day $hour:$minute';
   }
 
   String _getFormattedDate() {
@@ -460,33 +548,16 @@ class _DashboardHomeState extends State<DashboardHome> {
   Widget _buildAdminDashboard(
     BuildContext context,
     bool isMobile,
-    TherapistChildProvider provider,
+    DashboardSummaryProvider summaryProvider,
   ) {
-    // TODO: Backend API Integration for Admin Dashboard
-    // GET /api/admin/dashboard/stats
-    // Description: Fetch dashboard statistics (total therapists, children enrolled, active programs, pending programs)
-    // Response: {
-    //   "totalTherapists": 20,
-    //   "childrenEnrolled": 40,
-    //   "activeProgramsCount": 35,
-    //   "pendingProgramsCount": 20
-    // }
-    //
-    // GET /api/admin/dashboard/recent-activity
-    // Description: Fetch recent activities across the platform
-    // Response: [
-    //   {"timestamp": "2025-12-14T10:30:00", "message": "Therapist Jane updated a therapy program", "type": "therapist_update"},
-    //   {"timestamp": "2025-12-14T09:15:00", "message": "Child Alex completed 3 new activities", "type": "child_activity"},
-    //   ...
-    // ]
-    //
-    // GET /api/admin/dashboard/hospital-location
-    // Description: Fetch hospital details and location for map display
-    // Response: {
-    //   "hospitalName": "Sri Ramachandra Hospital",
-    //   "location": {"lat": 13.0087, "lng": 80.2462},
-    //   "address": "Chennai, Tamil Nadu, India"
-    // }
+    // Admin-only summary source: GET /api/admin/dashboard-summary
+
+    if (!summaryProvider.hasLoaded && !summaryProvider.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.read<DashboardSummaryProvider>().loadSummary();
+      });
+    }
 
     return SingleChildScrollView(
       child: Padding(
@@ -499,11 +570,11 @@ class _DashboardHomeState extends State<DashboardHome> {
             const SizedBox(height: 32),
 
             // Feature Cards Section (4 stat cards in a grid)
-            _buildFeatureCards(isMobile),
+            _buildFeatureCards(isMobile, summaryProvider),
             const SizedBox(height: 32),
 
             // Recent Activity Section
-            _buildRecentActivitySection(isMobile),
+            _buildRecentActivitySection(isMobile, summaryProvider),
             const SizedBox(height: 32),
 
             // Hospital Location Section
@@ -564,27 +635,56 @@ class _DashboardHomeState extends State<DashboardHome> {
     );
   }
 
-  Widget _buildFeatureCards(bool isMobile) {
+  Widget _buildFeatureCards(bool isMobile, DashboardSummaryProvider summaryProvider) {
+    final stats = summaryProvider.stats;
     final cardData = [
-      {'value': '20', 'label': 'Total\nTherapist'},
-      {'value': '40', 'label': 'Children\nEnrolled'},
-      {'value': '35', 'label': 'Active\nHome Program'},
-      {'value': '20', 'label': 'Pending\nHome Program'},
+      {'value': stats.totalTherapists.toString(), 'label': 'Total\nTherapist'},
+      {'value': stats.totalChildren.toString(), 'label': 'Children\nEnrolled'},
+      {'value': stats.activePrograms.toString(), 'label': 'Active\nHome Program'},
+      {'value': stats.pendingPrograms.toString(), 'label': 'Pending\nHome Program'},
     ];
 
-    return GridView.count(
-      crossAxisCount: isMobile ? 2 : 4,
-      crossAxisSpacing: isMobile ? 12 : 16,
-      mainAxisSpacing: isMobile ? 12 : 16,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      children: cardData.map((data) {
-        return _buildStatCard(
-          value: data['value']!,
-          label: data['label']!,
-          isMobile: isMobile,
-        );
-      }).toList(),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GridView.count(
+          crossAxisCount: isMobile ? 2 : 4,
+          crossAxisSpacing: isMobile ? 12 : 16,
+          mainAxisSpacing: isMobile ? 12 : 16,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          children: cardData.map((data) {
+            return _buildStatCard(
+              value: data['value']!,
+              label: data['label']!,
+              isMobile: isMobile,
+            );
+          }).toList(),
+        ),
+        if (summaryProvider.isLoading)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+        if (summaryProvider.errorMessage != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    summaryProvider.errorMessage!,
+                    style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => summaryProvider.refresh(),
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -635,14 +735,8 @@ class _DashboardHomeState extends State<DashboardHome> {
     );
   }
 
-  Widget _buildRecentActivitySection(bool isMobile) {
-    final activities = [
-      'Therapist Jane updated a therapy program',
-      'Child Alex completed 3 new activities',
-      'New alert: Safety guidelines updated',
-      'Child danny completed 3 new activities',
-    ];
-
+  Widget _buildRecentActivitySection(bool isMobile, DashboardSummaryProvider summaryProvider) {
+    final activities = summaryProvider.recentActivities;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -696,41 +790,78 @@ class _DashboardHomeState extends State<DashboardHome> {
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: activities.map((activity) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4, right: 12),
-                      child: Text(
-                        '•',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
+            children: activities.isEmpty
+                ? [
+                    Text(
+                      summaryProvider.isLoading
+                          ? 'Loading recent activity...'
+                          : 'No recent activity available.',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: isMobile ? 13 : 14,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    Expanded(
-                      child: Text(
-                        activity,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: isMobile ? 13 : 14,
-                          fontWeight: FontWeight.w500,
-                        ),
+                  ]
+                : activities.map((activity) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 4, right: 12),
+                            child: Text(
+                              '•',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  activity.message,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: isMobile ? 13 : 14,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _formatRecentActivityTime(activity.timestamp),
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.8),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList(),
+                    );
+                  }).toList(),
           ),
         ),
       ],
     );
+  }
+
+  String _formatRecentActivityTime(DateTime? timestamp) {
+    if (timestamp == null) return 'Unknown time';
+    final local = timestamp.toLocal();
+    final month = local.month.toString().padLeft(2, '0');
+    final day = local.day.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '${local.year}-$month-$day $hour:$minute';
   }
 
   Widget _buildHospitalLocationSection(bool isMobile) {
@@ -990,26 +1121,8 @@ class _DashboardHomeState extends State<DashboardHome> {
   }) {
     return GestureDetector(
       onTap: () {
-        // Navigate to module details based on module name
-        String moduleName = name.replaceAll('\n', ' ');
-        
-        if (moduleName.contains('Cognitive')) {
-          // Use the DashboardNavigationProvider to navigate to Discover page (index 4)
-          try {
-            final navigationProvider = context.read<DashboardNavigationProvider>();
-            navigationProvider.selectPage(4);
-          } catch (e) {
-            debugPrint('Navigation error: $e');
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Navigation failed')),
-            );
-          }
-        } else {
-          // For other modules, show a message
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$moduleName page coming soon')),
-          );
-        }
+        // Child MVP: all core modules route to Activities tab.
+        context.read<DashboardNavigationProvider>().selectPage(1);
       },
       child: Container(
         width: isMobile ? 100 : 120,
@@ -1043,5 +1156,76 @@ class _DashboardHomeState extends State<DashboardHome> {
         ),
       ),
     );
+  }
+
+  // Define _buildActivitiesListTable
+  Widget _buildActivitiesListTable(List<Map<String, dynamic>> activities, bool isMobile) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        columns: const [
+          DataColumn(label: Text('Activity Name')),
+          DataColumn(label: Text('Status')),
+        ],
+        rows: activities.map((activity) {
+          final name = (activity['name'] ?? activity['activityName'] ?? 'Unknown').toString();
+          final status = _normalizeStatus(activity['completionStatus'] ?? activity['status']);
+          final displayStatus = status.isEmpty ? 'pending' : status;
+
+          return DataRow(cells: [
+            DataCell(Text(name)),
+            DataCell(Text(displayStatus)),
+          ]);
+        }).toList(),
+      ),
+    );
+  }
+
+  // Example backend API integration
+  Future<void> _fetchData() async {
+    final authProvider = context.read<AuthProvider>();
+    if (authProvider.userRole != UserRole.therapist) {
+      return;
+    }
+
+    try {
+      if (mounted) {
+        setState(() {
+          _isTherapistDataLoading = true;
+          _therapistDataError = null;
+        });
+      }
+
+      final provider = context.read<TherapistChildProvider>();
+      final alertProvider = context.read<AlertProvider>();
+      final role = authProvider.userRole?.backendValue ?? 'therapist';
+      final userId = authProvider.userId ?? '';
+      alertProvider.setRole('therapist');
+
+      await Future.wait([
+        provider.loadChildrenByRole(role: role, userId: userId),
+        provider.loadActivitiesFromServer(role: role),
+        alertProvider.fetchOverdueAlerts(),
+      ]);
+    } catch (e) {
+      debugPrint('Error fetching data: $e');
+      if (mounted) {
+        setState(() {
+          _therapistDataError = 'Unable to load therapist dashboard data.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isTherapistDataLoading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchData();
   }
 }

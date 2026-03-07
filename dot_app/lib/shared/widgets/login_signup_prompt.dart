@@ -5,9 +5,9 @@ class LoginSignupPrompt extends StatelessWidget {
   final VoidCallback? onCreateAccount;
 
   const LoginSignupPrompt({
-    Key? key,
+    super.key,
     this.onCreateAccount,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
